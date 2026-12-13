@@ -1,64 +1,67 @@
-# Technical Design Document: Native iOS & iPadOS App with Apple Foundation Models (AFM) & Hybrid LLM Architecture
+# Technical Design Document: Out-of-Print Model Kit Preservation, Multi-Pass 3D Scanning & 3D-Print Breakdown App (iPhone & iPad)
 
-**Document Version:** 1.0
+**Document Version:** 1.1 (3D Object Capture, Dual-Side Mesh Fusion & Hobbyist 3D-Printing Edition)
 
 **Target Platforms:** iOS 26.0+ / iPadOS 26.0+ (with iOS 27 / iPadOS 27 enhancements)
 
-**Language & UI Stack:** Swift 6, SwiftUI, SwiftData
+**Language & UI Stack:** Swift 6, SwiftUI, RealityKit, ModelIO, SwiftData
 
-**Primary AI Engine:** Apple `FoundationModels` Framework (AFM On-Device + Private Cloud Compute + Pluggable Fallback Providers)
+**AI & Inference Stack:** Apple `FoundationModels` Framework (AFM On-Device + Private Cloud Compute + Pluggable Providers) + MLX Swift
 
 ---
 
-## 1. Executive Summary & Architectural Philosophy
+## 1. Executive Summary & Domain Workflow
 
 ### 1.1 Purpose
 
-This document defines the end-to-end software architecture, library dependencies, data flows, UI/UX patterns, and testing strategy for a universal **iPhone and iPad application** featuring deeply integrated Large Language Model (LLM) capabilities.
+This document defines the architecture, library bundle, 3D capture-and-fusion pipeline, mesh-to-3D-print breakdown workflow, and AFM integration for an **iPhone and iPad application** built to preserve **out-of-print plastic model kits** (e.g., runners/sprues, molded sub-assemblies, or individual parts) and prepare them for hobbyist 3D printing.
 
-### 1.2 Core Design Principles
+### 1.2 End-to-End Hobbyist Preservation & 3D-Printing Loop
 
-1. **Local-First, Zero-Cost Inference:** Default to Apple’s on-device Foundation Model (`SystemLanguageModel`) for fast, offline-capable, zero-marginal-cost tasks (classification, summarization, structured extraction, local tool execution).
-2. **Type-Safe Structured Generation:** Eliminate fragile JSON string parsing by leveraging Swift’s `@Generable` and `@Guide` macros for guaranteed schema adherence.
-3. **Tiered Intelligence Routing:** Automatically escalate complex reasoning, large-context windows, or unsupported hardware requests from on-device AFM to **Private Cloud Compute (`PrivateCloudComputeLanguageModel`)** or a pluggable third-party/open-source model via the `LanguageModel` protocol.
-4. **Adaptive Multi-Form-Factor UX:** Design a single codebase that scales cleanly from compact one-handed iPhone layouts to multi-column iPad split views with Apple Pencil and keyboard shortcut support.
+1. **Multi-Pass Capture (Top + Flipped Bottom):** Capture a model part or runner plate from one orientation, flip the part to capture the underside/back faces, and align/fuse both passes into a single watertight 3D mesh (`USDZ` / `OBJ` / `STL`).
+2. **Real-World Calibration:** Measure physical reference dimensions (using LiDAR when available, or a known calibration scale/caliper input) so exported STL/OBJ files match real millimeter/inch dimensions for fitment.
+3. **Part Breakdown & Print Prep:** Split multi-part scans or large assemblies along logical seams, add alignment keys/pins or hollowing/drainage logic for resin/FDM printing, inspect wall thickness, and export print-ready `STL` / `3MF` / `OBJ` files.
+4. **AFM Copilot:** Use Apple Foundation Models (`FoundationModels`) to identify kit parts/runners, plan cut planes and print orientation, audit mesh/printability warnings, and generate part catalogs and assembly notes.
 
 ---
 
-## 2. System Architecture & Routing Layer
+## 2. System Architecture & 3D + LLM Pipeline
 
-### 2.1 High-Level Component Diagram
+### 2.1 High-Level Layers
 
-* **Presentation Layer (SwiftUI):**
-* iPhone: `NavigationStack` + bottom sheet/drawer AI assistant.
-* iPad: `NavigationSplitView` (Sidebar + Primary Canvas + Collapsible AI Inspector Pane).
-
-
-* **Domain & Orchestration Layer (`IntelligenceCoordinator`):**
-* Inspects hardware capability (`SystemLanguageModel.default.availability`).
-* Routes prompts based on token budget, privacy sensitivity, and task complexity.
-* Manages `LanguageModelSession` lifecycles, Dynamic Profiles, and KV-cache reuse.
+* **Capture & 3D Engine (`RealityKit` + `ModelIO`):**
+* Runs `ObjectCaptureSession` on supported iPhone/iPad hardware to gather multi-angle RGB + depth/gravity data for Pass A (top/front) and Pass B (flipped bottom/back).
+* Performs dual-pass alignment, Boolean/surface stitching, hole-filling, smoothing, and scale calibration.
+* Handles part segmentation, plane/seam splitting, peg-and-socket alignment generation, and `STL` / `USDZ` / `OBJ` export.
 
 
-* **Tool & Context Layer (`AppToolRegistry`):**
-* Exposes local app data (SwiftData), system frameworks (`Vision`, `EventKit`, `CoreLocation`), and Spotlight indexes to the LLM via typed `Tool` conformance.
+* **AI Orchestration Layer (`IntelligenceCoordinator`):**
+* Wraps Apple's `FoundationModels` (`SystemLanguageModel` on-device, `PrivateCloudComputeLanguageModel`, and pluggable `LanguageModel` backends).
+* Uses `@Generable` structured schemas and custom `Tool` definitions to inspect mesh metrics, suggest split planes, and log kit metadata.
 
 
-* **Inference Backends (Conforming to `LanguageModel` Protocol):**
-1. **Tier 1 (Primary On-Device):** `SystemLanguageModel.default` (~3B–20B sparse Apple silicon model, 8,192-token context).
-2. **Tier 2 (Private Cloud Escalation):** `PrivateCloudComputeLanguageModel` (32,000-token context, deeper reasoning, zero data retention).
-3. **Tier 3 (Fallback / Custom Bundle):** MLX Swift local weights (for custom fine-tunes) or remote REST provider (Claude / Gemini / OpenAI via `LanguageModel` adapter) for non-Apple-Intelligence devices.
+* **Persistence Layer (`SwiftData` + File Vault):**
+* Stores kit projects, capture passes, mesh revisions, calibration records, print profiles, and AFM session transcripts.
 
 
 
-### 2.2 Decision Routing Matrix
+### 2.2 Multi-Pass ("Scan Top, Flip, Mesh Together") Pipeline
 
-| Task Type | Context Size | Hardware Requirement | Selected Backend |
-| --- | --- | --- | --- |
-| Tagging, routing, UI form filling, short summaries | Less than 4K tokens | Apple Intelligence enabled (A17 Pro / M1+) | `SystemLanguageModel.default` (On-Device) |
-| Image OCR, barcode parsing, visual Q&A | Multimodal (Image + Text) | iOS 27+ / Apple Intelligence enabled | `SystemLanguageModel` + `Vision` Tools |
-| Multi-document synthesis, deep reasoning | 8K – 32K tokens | Apple Intelligence enabled + Network | `PrivateCloudComputeLanguageModel` |
-| Older devices (A15/A16) or Apple Intelligence disabled | Any | Any supported iOS 26+ device | Pluggable `LanguageModel` (Cloud API or quantized MLX) |
+Scanning a flat runner plate or part sitting on a table leaves the underside occluded. The app handles this through a structured **Dual-Pass Fusion Workflow**:
+
+1. **Pass A — Primary Orientation:** User frames the part/runner inside the `ObjectCaptureSession` bounding box and completes the orbit/elevation scan pass.
+2. **Pass B — Flipped Orientation:** User flips the part/runner over (using diffuse lighting and non-slip/textured support so feature tracking remains locked) and captures the underside pass.
+3. **Pass Alignment & Stitching:**
+* Extract overlapping surface geometry and visual/geometric landmarks between Pass A and Pass B.
+* Compute a rigid 3D transform (`simd_float4x4`) aligning Pass B to Pass A, trim redundant/noisy overlapping triangles, and stitch the boundary seam into a closed manifold mesh.
+
+
+4. **Scale & Datum Lock:**
+* Apply known reference dimensions (e.g., measured runner length or caliper measurement in millimeters) to lock real-world scale before splitting or exporting for 3D printing.
+
+
+
+> **Plastic Model Kit Tip:** Glossy bare styrene, thin sprues/gates, and uniform-color plastic confuse optical feature matching. Recommend matte/diffused lighting, subtle contrast on the surface/turntable, and scanning individual parts or small runner sections rather than razor-thin gates alone.
 
 ---
 
@@ -66,190 +69,141 @@ This document defines the end-to-end software architecture, library dependencies
 
 ### 3.1 First-Party Apple Frameworks (Built-In SDK)
 
-* **`FoundationModels`:** Core LLM orchestration (`SystemLanguageModel`, `PrivateCloudComputeLanguageModel`, `LanguageModelSession`, `Instructions`, `Transcript`, `@Generable`, `@Guide`, `Tool`).
-* **`Vision`:** Integrated directly as system tools for on-device OCR (`RecognizeTextRequest`), document scanning, and barcode detection.
-* **`NaturalLanguage` & `CoreML`:** Fast deterministic embeddings, language identification, and custom Core AI / LoRA adapter execution.
-* **`SwiftData`:** Local persistence for conversation transcripts, user workspaces, vector/keyword metadata, and cached AI summaries.
-* **`AppIntents`:** Exposes app actions to Siri, Shortcuts, and Spotlight so AFM can retrieve local user context seamlessly.
-* **`PencilKit` (iPadOS & iOS):** Captures handwritten notes/sketches on iPad canvas to pass as image inputs into multimodal AFM sessions.
+* **`RealityKit`:** Drives `ObjectCaptureSession` and `ObjectCaptureView` for guided multi-angle capture and flip prompts on iOS/iPadOS.
+* **`ModelIO` (`MDLAsset`, `MDLMesh`, `MDLSubmesh`):** Loads, inspects bounding boxes/normals/winding order, merges meshes, applies transforms, and exports 3D assets (`OBJ`, `USDZ`, `STL` via custom/bridge exporters).
+* **`FoundationModels`:** Provides `LanguageModelSession`, `SystemLanguageModel`, `PrivateCloudComputeLanguageModel`, `@Generable`, `@Guide`, and `Tool` for structured AI guidance, part naming, and print-prep checklists.
+* **`Vision` & `CoreImage`:** Reads kit box labels, part numbers, or manual diagrams on-device, and preprocesses capture frames/masks when needed.
+* **`SwiftData`:** Persists model kit archives, capture sessions, calibration scales, split parts, and AI transcripts.
+* **`PencilKit` (iPadOS & iOS):** Lets users sketch cut lines, seam locations, or missing-detail reconstructions directly over a 2D/projected view of a scanned part on iPad.
 
 ### 3.2 Recommended Extra Open-Source Swift Package Bundle (`Package.swift`)
 
-Include only lightweight, Swift-native packages that fill gaps not covered by Apple's SDK:
-
-1. **`mlx-swift` & `mlx-swift-examples` (`MLXLLM`):**
-* *Purpose:* Runs custom open-weight models (e.g., Llama, Qwen, Gemma) natively on Apple silicon GPU/Unified Memory via a custom `LanguageModel` protocol wrapper when specialized domain weights are needed.
+1. **Mesh Processing / Geometry Bridge (Swift or C++/Obj-C++ wrapper around `OpenMesh` / `libigl` / `manifold`):**
+* *Purpose:* `ModelIO` handles basic mesh I/O and transforms well, but hobbyist 3D printing benefits from dedicated manifoldness checks, non-manifold edge cleanup, plane slicing, and Boolean subtraction (for alignment pins/sockets). Wrap a compact C++/Objective-C++ geometry core behind a clean Swift `MeshEngine` actor.
 
 
 2. **`swift-markdown` (Apple Official) or `MarkdownUI`:**
-* *Purpose:* Renders streaming Markdown responses (tables, code blocks, lists, callouts) smoothly at 60/120Hz during token streaming.
+* *Purpose:* Renders streaming AFM build guides, part notes, and print-orientation recommendations smoothly in SwiftUI.
 
 
-3. **`SQLiteVec` or `VecturaKit` (Swift-native Vector Search):**
-* *Purpose:* Lightweight on-device Retrieval-Augmented Generation (RAG) using `NLEmbedding` or CoreML sentence embeddings to search large user document libraries before injecting top-$k$ chunks into AFM's 8K context window.
+3. **`mlx-swift` (`MLXLLM`):**
+* *Purpose:* Optional local execution of specialized open-weight models via a custom `LanguageModel` wrapper when running custom domain prompts or offline experimentation.
 
 
 4. **`swift-algorithms` & `swift-collections` (Apple Official):**
-* *Purpose:* Efficient sliding-window token chunking, priority queues for context pruning, and ordered collections for streaming UI diffs.
+* *Purpose:* Handles bounding-box sorting, chunking mesh-part manifests for context budgets, and fast collection operations during geometry/UI updates.
 
 
-5. **`Pulse` (Optional Dev/QA Dependency):**
-* *Purpose:* On-device network and session transcript logger for inspecting tool-call payloads, latency, and token usage during QA.
+5. **`Pulse` (Dev/QA Only):**
+* *Purpose:* Logs `LanguageModelSession` transcripts, tool invocations, and reconstruction timings during development.
 
 
 
 ---
 
-## 4. Core AFM Implementation Specifications
+## 4. Core AFM Integration Specifications
 
-### 4.1 Hardware Availability & Graceful Degradation
+### 4.1 Structured Breakdown & Print-Prep Plan (`@Generable`)
 
-Before instantiating a session, always inspect `SystemLanguageModel.default.availability`:
-
-* `.available`: Proceed with on-device AFM.
-* `.unavailable(.appleIntelligenceNotEnabled)`: Prompt user with non-blocking banner to enable Apple Intelligence in Settings, or route to fallback provider.
-* `.unavailable(.modelNotReady)`: Assets are downloading; display progress state and queue background tasks.
-* `.unavailable(.deviceNotEligible)`: Automatically bind `IntelligenceCoordinator` to the fallback `LanguageModel` implementation.
-
-### 4.2 Guided Generation (`@Generable` Structs)
-
-Use `@Generable` for every workflow where the UI expects structured data rather than conversational prose:
+When a user finishes a dual-pass scan of a kit part or runner section, AFM can propose a non-destructive breakdown and 3D-print plan as strongly typed Swift data:
 
 ```swift
 import FoundationModels
 
 @Generable
-struct ActionableNoteSummary {
-    @Guide(description: "A concise 3-to-6 word title summarizing the content")
-    var title: String
+struct PartBreakdownPlan {
+    @Guide(description: "Suggested part name and kit runner reference if visible")
+    var partName: String
 
-    @Guide(description: "Primary category tag", .anyOf(["Work", "Personal", "Research", "Finance", "Idea"]))
-    var category: String
+    @Guide(description: "Recommended 3D printing process", .anyOf(["Resin (MSLA/SLA)", "FDM (PLA/PETG)", "Either"]))
+    var recommendedProcess: String
 
-    @Guide(description: "Extracted action items with clear verbs", .maximumCount(5))
-    var actionItems: [String]
+    @Guide(description: "Whether the part should be split into smaller sub-pieces for clean printing or support removal")
+    var shouldSplit: Bool
 
-    @Guide(description: "Urgency score from 1 (low) to 5 (critical)", .range(1...5))
-    var urgency: Int
+    @Guide(description: "Concise reasons for splitting, orientation, or fragility warnings", .maximumCount(5))
+    var engineeringNotes: [String]
+
+    @Guide(description: "Suggested print orientation and support placement summary")
+    var orientationAdvice: String
 }
 
 ```
 
-* **Streaming Partial Updates:** Use `session.streamResponse(to: prompt, generating: ActionableNoteSummary.self)` so SwiftUI fields populate progressively as tokens arrive.
+### 4.2 Mesh Inspection & Calibration Tools (`Tool`)
 
-### 4.3 Custom Tool Calling (`Tool` Protocol)
-
-Allow the model to query local SwiftData stores or external APIs autonomously:
+Give AFM read-only/actionable tools over the active mesh project so its advice reflects actual geometry rather than guessing:
 
 ```swift
-struct SearchNotesTool: Tool {
-    let name = "searchNotes"
-    let description = "Searches the user's local notes by keyword or tag to answer context-specific questions."
+struct InspectMeshMetricsTool: Tool {
+    let name = "inspectMeshMetrics"
+    let description = "Returns bounding-box dimensions in millimeters, triangle count, and watertight status for the active 3D scan."
 
     @Generable
     struct Arguments {
-        @Guide(description: "Search query string or tag")
-        var query: String
+        @Guide(description: "Project identifier")
+        var projectID: String
     }
 
     func call(arguments: Arguments) async throws -> ToolOutput {
-        let matches = try await NoteStore.shared.search(keyword: arguments.query, limit: 5)
-        return ToolOutput(matches.map { "\($0.title): \($0.snippet)" }.joined(separator: "\n"))
+        let metrics = try await MeshProjectStore.shared.metrics(for: arguments.projectID)
+        return ToolOutput(
+            "Size (mm): \(metrics.widthMM) x \(metrics.depthMM) x \(metrics.heightMM), Triangles: \(metrics.triangleCount), Watertight: \(metrics.isWatertight)"
+        )
     }
 }
 
 ```
 
-### 4.4 Session Management, Dynamic Profiles & Context Budgeting
+### 4.3 Routing & Context Guardrails
 
-* **Token Budget Guardrails:** AFM on-device has an **8,192-token context window** (shared across `Instructions`, `Transcript` history, `Tool` schemas, and output).
-* Reserve **1,000 tokens** for system `Instructions` and `@Generable` schema overhead.
-* Reserve **1,500 tokens** for model output generation.
-* Cap injected RAG/document context at **4,000 tokens** via a deterministic token estimator before calling `session.respond(...)`.
-
-
-* **Transcript Compaction:** When `session.transcript` exceeds 70% of the context limit, summarize older turns into a compact state block and initialize a fresh `LanguageModelSession` seeded with that summary.
-* **Dynamic Profiles (iOS 27+):** Switch instructions and active toolsets mid-session (e.g., transitioning from *"Brainstorm Mode"* to *"Strict Editor Mode"*) while preserving the shared transcript and KV-cache.
+* Check `SystemLanguageModel.default.availability` before starting an on-device AFM session.
+* Route short part-tagging, schema generation, and tool-assisted mesh checks to `SystemLanguageModel.default` on-device.
+* Escalate to `PrivateCloudComputeLanguageModel` (with `com.apple.developer.private-cloud-compute` entitlement) or a fallback `LanguageModel` when larger context or unsupported hardware requires it.
+* Keep `Instructions` concise and static across turns so KV-cache reuse stays high and token usage stays well inside the on-device context budget.
 
 ---
 
 ## 5. Adaptive UI/UX Design (iPhone vs. iPad)
 
-### 5.1 iPhone Layout Specification (Compact Width)
+### 5.1 iPhone Layout (Compact Width)
 
-* **Primary Navigation:** `TabView` (iOS floating tab bar) with 3 primary destinations: *Workspace*, *Capture/Scan*, and *Library*.
-* **AI Invocation Patterns:**
-* **Contextual Inline Pill:** Floating glassmorphic action pill above the keyboard (*Summarize*, *Extract Tasks*, *Rewrite*).
-* **Interactive Sheet:** `.sheet(detents: [.medium, .large])` for multi-turn chat, allowing users to glance at underlying content while streaming responses.
+* **Capture-First Flow:** Full-screen `ObjectCaptureView` with clear prompts for **Pass 1 (Top/Front)**, **Flip Object**, and **Pass 2 (Bottom/Back)**, plus a real-time coverage dial and feedback badges.
+* **Scale & Export Sheet:** Bottom sheet displaying real-world dimensions in `mm`, a quick calibration scale slider/input, **Merge & Repair**, and **Export STL / USDZ**.
+* **AFM Drawer:** Compact sheet for asking AFM to label parts, check printability notes, or summarize a kit archive.
 
+### 5.2 iPad Layout (Regular Width)
 
-* **One-Handed Ergonomics:** Place prompt input, voice dictation trigger, and stop-generation button within the bottom thumb zone.
-
-### 5.2 iPad Layout Specification (Regular Width & Multitasking)
-
-* **Primary Navigation:** 3-Column `NavigationSplitView`:
-1. **Sidebar:** Workspaces, Smart Tags (auto-populated via AFM), and Saved Prompts.
-2. **Content Canvas:** Rich document editor, PDF viewer, or `PencilKit` canvas.
-3. **Collapsible AI Inspector (Trailing Pane):** Persistent side-by-side `LanguageModelSession` chat, live `@Generable` structured metadata cards, and cited local sources.
+* **3-Column `NavigationSplitView`:**
+1. **Sidebar:** Vintage model kits, runner plates, individual scanned parts, and exported print builds.
+2. **Center 3D Viewport:** Interactive `RealityKit` mesh viewer with axis gizmos, cross-section/slice plane preview, wall/hole highlight overlay, and `PencilKit` markup support.
+3. **Trailing AI & Print Inspector:** Live `PartBreakdownPlan` card, calibration controls, split/alignment-pin actions, and `LanguageModelSession` chat.
 
 
-* **iPad-Specific Capabilities:**
-* **Drag & Drop:** Drag text selections, images, or PDFs directly from another Split View / Stage Manager app into the AI Inspector to trigger multimodal analysis.
-* **Apple Pencil:** Lasso handwritten notes on canvas and tap *"Convert & Structure with AI"* to pass the rendered image to AFM.
-* **Hardware Keyboard Shortcuts:** `Cmd + K` to open quick AI command palette; `Cmd + Return` to submit prompt; `Esc` to cancel active streaming generation.
-
-
-
-### 5.3 Generative UI States & Feedback
-
-* **Streaming State:** Disable duplicate submission (`session.isResponding`), render progressive text/fields smoothly, and provide an explicit **Stop** button.
-* **Guardrail / Safety Handling:** Catch `LanguageModelSession.GenerationError.guardrailViolation` and display a neutral, helpful explanation without crashing or exposing raw error codes.
-* **Transparency Indicators:** Show a subtle badge indicating whether a response was processed **On-Device (Private)** or via **Private Cloud Compute**.
+* **iPad Productivity:** Drag-and-drop reference photos or manual scans into the workspace; use keyboard shortcuts (`Cmd + E` to export `STL`, `Cmd + K` for AI commands).
 
 ---
 
-## 6. Data Persistence & Privacy Architecture
+## 6. Data Model, Printability & QA Strategy
 
-### 6.1 SwiftData Schema
+### 6.1 SwiftData Entities
 
-* `WorkspaceItem`: `id`, `title`, `rawContent`, `structuredSummaryJSON`, `embeddingVector`, `updatedAt`.
-* `ChatSessionRecord`: `id`, `workspaceItemID`, `serializedTranscript`, `activeProfileID`, `createdAt`.
-* `PromptVersion`: Tracks versioned `Instructions` strings so prompt updates do not corrupt historical session replays.
+* `ModelKitProject`: `id`, `kitTitle`, `manufacturer`, `scaleRatio` (e.g., `"1/144"`, `"1/48"`), `createdAt`.
+* `ScannedPart`: `id`, `projectID`, `partCode`, `passAFolderURL`, `passBFolderURL`, `fusedMeshURL`, `scaleFactorToMM`, `isWatertight`.
+* `PrintableSubpart`: `id`, `partID`, `name`, `meshURL`, `targetPrinterType`, `hasAlignmentPins`, `exportedSTLURL`.
+* `AISessionLog`: `id`, `partID`, `serializedTranscript`, `updatedAt`.
 
-### 6.2 Privacy & App Store Compliance
+### 6.2 Hobbyist 3D-Print Verification & Testing
 
-* **Zero Telemetry on Prompts:** User prompts and local tool outputs remain strictly in volatile memory or encrypted local SwiftData storage.
-* **App Privacy Nutrition Label:** When using purely on-device AFM and Private Cloud Compute, user prompt content is not linked to user identity or collected by the developer.
-* **Entitlements:** Add `com.apple.developer.private-cloud-compute` only if explicitly routing sessions to `PrivateCloudComputeLanguageModel`.
-
----
-
-## 7. Performance, Evaluation & QA Strategy
-
-### 7.1 Profiling with Xcode Instruments
-
-* Use the **Foundation Models Instrument** in Xcode to measure:
-* **Time-to-First-Token (TTFT):** Target less than 350 ms on-device.
-* **Tokens Per Second (TPS):** Monitor thermal throttling on sustained multi-turn sessions.
-* **KV-Cache Hit Rate:** Ensure static `Instructions` prefixes remain identical across turns so Apple silicon reuses cached key-value states.
-
-
-
-### 7.2 Automated Prompt Evaluations
-
-* Use Apple's **Foundation Models Evaluations Framework** (`FoundationModels` Evaluation APIs) in Xcode Test Targets to run batch regression suites across 50+ golden test cases before shipping prompt or model updates.
-* Score outputs deterministically on:
-1. `@Generable` schema validity and enum accuracy.
-2. Tool-calling precision (verifying the model invokes `SearchNotesTool` only when external context is needed).
-3. Hallucination rate against grounded context snippets.
-
-
+* **Geometry Checks Before Export:** Verify non-zero volume, consistent outward face winding, closed/manifold edges (or explicit warning if holes remain), and real-world millimeter scaling.
+* **Slicer & Physical Fit Testing:** Test exported `STL` files in a desktop slicer (e.g., PrusaSlicer / Bambu Studio / Chitubur) and print calibration test cubes/parts to verify dimensional accuracy and peg-and-socket tolerance.
+* **Xcode Instruments & Evaluations:** Profile reconstruction memory peaks and AFM latency in Instruments, and run automated Xcode tests against `@Generable` output schemas and `Tool` calls.
 
 ---
 
-## 8. Phased Implementation Roadmap
+## 7. Phased Roadmap
 
-1. **Phase 1 (Foundation & Core Engine — Weeks 1–2):** Set up SwiftData models, `IntelligenceCoordinator`, `SystemLanguageModel` availability checks, and basic streaming chat on iPhone/iPad.
-2. **Phase 2 (Structured Outputs & Tools — Weeks 3–4):** Implement `@Generable` schemas, `SearchNotesTool`, `Vision` OCR tool integration, and token budget compaction.
-3. **Phase 3 (iPad Pro Workflows & Multimodal — Weeks 5–6):** Build the 3-column `NavigationSplitView` AI Inspector, `PencilKit` image prompting, and Drag-and-Drop ingestion.
-4. **Phase 4 (Fallback Routing & Evals — Weeks 7–8):** Integrate `PrivateCloudComputeLanguageModel` + fallback `LanguageModel` adapter, run Instruments profiling, and pass automated Evaluation suites.
+1. **Phase 1 (Dual-Pass Capture & Viewer — Weeks 1–2):** Implement `ObjectCaptureSession` Pass A + Pass B capture, `SwiftData` project storage, and basic `RealityKit` 3D preview on iPhone and iPad.
+2. **Phase 2 (Mesh Fusion, Scaling & STL Export — Weeks 3–4):** Build dual-pass alignment/stitching, millimeter scale calibration, and `STL` / `USDZ` / `OBJ` export.
+3. **Phase 3 (Part Splitting & iPad Split Inspector — Weeks 5–6):** Add plane splitting, alignment pin generation, and the 3-column iPad inspector with `PencilKit` annotations.
+4. **Phase 4 (AFM Integration & Print QA — Weeks 7–8):** Wire `FoundationModels` (`@Generable` breakdown plans + mesh inspection `Tool`), add fallback routing, and validate physical 3D prints.
